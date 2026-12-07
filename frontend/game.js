@@ -1,0 +1,372 @@
+(() => {
+  const pick = (id) => document.getElementById(id);
+  const scene = pick('scene');
+  const context = scene.getContext('2d');
+  const { draw, nearby, original, clone, fit, shades } = window.Hair;
+  const presets = [
+    ['cut', 'Ножницы', '#ddb38b', 'Проведи по волосам, чтобы подстричь пряди'],
+    ['grow', 'Сыворотка', '#b6c09b', 'Коснись волос или коротких корней, чтобы отрастить пряди'],
+    ['comb', 'Укладка', '#dbb184', 'Веди расчёску в сторону, куда хочешь уложить пряди'],
+    ['dry', 'Фен', '#d2a19f', 'Веди феном по волосам, чтобы придать объём'],
+    ['curl', 'Плойка', '#d2b481', 'Коснись прядей, чтобы завить их'],
+    ['dye', 'Краска', '#c4aaae', 'Выбери оттенок и проведи по волосам']
+  ];
+  const image = (path) => new Promise((resolve, reject) => {
+    const asset = new Image();
+    asset.onload = () => resolve(asset);
+    asset.onerror = reject;
+    asset.src = path;
+  });
+  const portraitScale = .485;
+  const portraitTop = 73;
+  const stageHeight = 620;
+  const stage = { width: 1000, ratio: 1 };
+  let mode = presets[0][0];
+  let color = 0;
+  let locks = original();
+  let history = [];
+  let pointer = null;
+  let keyboard = null;
+  let backdrop;
+  let portrait;
+  let ready = false;
+  let frame = 0;
+  let particles = [];
+  let airUntil = 0;
+  let snapshotUrl = '';
+  let shareGeneration = 0;
+  const api = (window.BAD_HAIRCUT_API || '').replace(/\/$/, '');
+  const svg = (name) => '<svg aria-hidden="true"><use href="assets/icons.svg#' + name + '"></use></svg>';
+
+  function selectTool(next) {
+    mode = next;
+    pick('hint').textContent = presets.find(([key]) => key === mode)[3];
+    pick('palette').hidden = mode !== 'dye';
+    pick('tools').querySelectorAll('button').forEach(button => {
+      button.setAttribute('aria-pressed', button.dataset.tool === mode);
+    });
+  }
+
+  presets.forEach(([key, title, tint]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'tool';
+    button.dataset.tool = key;
+    button.style.setProperty('--tool-color', tint);
+    button.innerHTML = svg(key) + '<span>' + title + '</span>';
+    button.addEventListener('click', () => selectTool(key));
+    pick('tools').append(button);
+  });
+  shades.forEach(([title, tint], index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'swatch';
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.setAttribute('aria-pressed', index === 0);
+    button.style.setProperty('--swatch', tint);
+    button.addEventListener('click', () => {
+      color = index;
+      Array.from(pick('palette').children).forEach((item, i) => item.setAttribute('aria-pressed', index === i));
+    });
+    pick('palette').append(button);
+  });
+  selectTool(mode);
+  pick('finish').disabled = true;
+
+  function queue() {
+    if (!frame) frame = requestAnimationFrame(paint);
+  }
+
+  function paint(now) {
+    frame = 0;
+    if (!ready) return;
+    context.setTransform(stage.ratio, 0, 0, stage.ratio, scene.width / 2, 0);
+    const scale = Math.max(stage.width / backdrop.width, stageHeight / backdrop.height);
+    const width = backdrop.width * scale;
+    const height = backdrop.height * scale;
+    context.drawImage(backdrop, -width / 2, (stageHeight - height) * .32, width, height);
+    const shade = context.createLinearGradient(0, 0, 0, stageHeight);
+    shade.addColorStop(0, '#160d083e');
+    shade.addColorStop(.7, '#21130b02');
+    shade.addColorStop(1, '#1a110b69');
+    context.fillStyle = shade;
+    context.fillRect(-stage.width / 2, 0, stage.width, stageHeight);
+    context.save();
+    context.translate(-512 * portraitScale, portraitTop);
+    context.scale(portraitScale, portraitScale);
+    const wind = now < airUntil ? Math.sin(now / 34) * .09 * fit((airUntil - now) / 170, 0, 1) : 0;
+    draw(context, portrait, locks, wind);
+    context.restore();
+    particles = particles.filter(p => now - p.time < p.life);
+    particles.forEach(p => {
+      const elapsed = (now - p.time) / 1000;
+      context.globalAlpha = fit(1 - elapsed * 1000 / p.life, 0, 1);
+      context.strokeStyle = p.tint;
+      context.lineWidth = p.width;
+      const x = p.x + elapsed * p.dx;
+      const y = p.y + elapsed * p.dy + (p.fall ? elapsed * elapsed * 130 : 0);
+      context.beginPath();
+      context.moveTo(x, y);
+      context.lineTo(x + p.length, y + p.length * .55);
+      context.stroke();
+    });
+    context.globalAlpha = 1;
+    const cursor = pointer || keyboard;
+    if (cursor) {
+      context.lineWidth = 1.6;
+      context.strokeStyle = '#ffdfab';
+      context.setLineDash([3, 5]);
+      context.beginPath();
+      context.arc(cursor.x, cursor.y, 22, 0, Math.PI * 2);
+      context.stroke();
+      context.setLineDash([]);
+    }
+    if (particles.length || now < airUntil) queue();
+  }
+
+  function resize() {
+    const bounds = scene.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    scene.width = Math.max(1, Math.round(bounds.width * dpr));
+    scene.height = Math.max(1, Math.round(bounds.height * dpr));
+    stage.ratio = scene.height / stageHeight;
+    stage.width = scene.width / stage.ratio;
+    queue();
+  }
+
+  function position(event) {
+    const bounds = scene.getBoundingClientRect();
+    return { x: (event.clientX - bounds.left) * stage.width / bounds.width - stage.width / 2,
+      y: (event.clientY - bounds.top) * stageHeight / bounds.height };
+  }
+
+  function refreshHistory() {
+    pick('undo').disabled = !history.length;
+    pick('reset').disabled = JSON.stringify(locks) === JSON.stringify(original());
+  }
+
+  function push(previous) {
+    history.push(previous);
+    if (history.length > 40) history.shift();
+    refreshHistory();
+  }
+
+  function effect(x, y, now) {
+    const air = mode === 'dry';
+    if (air) airUntil = now + 210;
+    const colors = {cut:'#a4856c',grow:'#bccea0',comb:'#ead0a5',dry:'#eddfcd',curl:'#e7b994',dye:shades[color][1]};
+    for (let i = 0; i < (air ? 8 : 5); i++) {
+      particles.push({x:x + Math.random() * 38 - 19, y:y + Math.random() * 31 - 16, time:now,
+        dx:(Math.random() - .5) * 86 + (air ? 77 : 0), dy:mode === 'cut' ? 23 : -22 - Math.random() * 29,
+        tint:colors[mode], width:mode === 'cut' ? 2 : 1.5, length:air ? 15 : 5 + Math.random() * 4,
+        life:air ? 350 : 540, fall:mode === 'cut'});
+    }
+  }
+
+  function apply(x, y, dx, now) {
+    const hits = nearby(locks, (x + 512 * portraitScale) / portraitScale, (y - portraitTop) / portraitScale, mode === 'grow');
+    let changed = false;
+    hits.forEach(({index, distance}) => {
+      const lock = locks[index];
+      const strength = fit(1 - distance / 105, .22, 1);
+      const old = lock.join();
+      switch (mode) {
+        case 'cut': lock[0] = Math.max(.035, lock[0] - .45 * strength); break;
+        case 'grow': lock[0] = Math.min(1.63, lock[0] + .42 * strength); break;
+        case 'comb':
+          lock[1] = fit(lock[1] + (dx ? Math.sign(dx) : x < 0 ? -1 : 1) * .53 * strength, -1.6, 1.6);
+          lock[2] *= .73;
+          lock[3] *= .73;
+          break;
+        case 'dry': lock[3] = fit(lock[3] + .39 * strength, 0, 1.35); break;
+        case 'curl': lock[2] = fit(lock[2] + .53 * strength, 0, 1.45); break;
+        case 'dye': if (lock[0] > .09) lock[4] = color; break;
+      }
+      changed ||= old !== lock.join();
+    });
+    if (changed) {
+      effect(x, y, now);
+      queue();
+    }
+    return changed;
+  }
+
+  scene.addEventListener('pointerdown', event => {
+    if (!ready || pointer || event.button !== 0) return;
+    event.preventDefault();
+    scene.setPointerCapture(event.pointerId);
+    keyboard = null;
+    const point = position(event);
+    const now = performance.now();
+    pointer = {...point, id:event.pointerId, previous:clone(locks), changed:false, time:now, lastX:point.x, lastY:point.y};
+    pointer.changed = apply(point.x, point.y, 0, now);
+    queue();
+  });
+  scene.addEventListener('pointermove', event => {
+    if (pointer?.id !== event.pointerId) return;
+    const {x,y} = position(event);
+    const now = performance.now();
+    if (Math.hypot(x - pointer.lastX, y - pointer.lastY) > 10 || now - pointer.time > 90) {
+      pointer.changed = apply(x, y, x - pointer.lastX, now) || pointer.changed;
+      Object.assign(pointer, {lastX:x,lastY:y,time:now});
+    }
+    Object.assign(pointer, {x,y});
+    queue();
+  });
+  function endStroke(event) {
+    if (pointer?.id !== event.pointerId) return;
+    if (pointer.changed) push(pointer.previous);
+    pointer = null;
+    queue();
+  }
+  ['pointerup','pointercancel','lostpointercapture'].forEach(name => scene.addEventListener(name, endStroke));
+
+  const keyMoves = {ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]};
+  scene.addEventListener('focus', () => {
+    keyboard = {x:0,y:153,dx:0};
+    queue();
+  });
+  scene.addEventListener('blur', () => {
+    keyboard = null;
+    queue();
+  });
+  scene.addEventListener('keydown', event => {
+    if (!keyboard || !ready || (!(event.key in keyMoves) && event.key !== ' ' && event.key !== 'Enter')) return;
+    event.preventDefault();
+    if (event.key in keyMoves) {
+      const [x,y] = keyMoves[event.key];
+      keyboard.x = fit(keyboard.x + x, -Math.min(190, stage.width / 2 - 20), Math.min(190, stage.width / 2 - 20));
+      keyboard.y = fit(keyboard.y + y, 80, 505);
+      if (x) keyboard.dx = x;
+    } else {
+      const previous = clone(locks);
+      if (apply(keyboard.x, keyboard.y, keyboard.dx, performance.now())) push(previous);
+    }
+    queue();
+  });
+
+  pick('undo').addEventListener('click', () => {
+    if (!history.length || pointer) return;
+    locks = history.pop();
+    refreshHistory();
+    queue();
+  });
+  pick('reset').addEventListener('click', () => {
+    if (pointer) return;
+    const previous = locks;
+    locks = original();
+    push(previous);
+    queue();
+  });
+
+  const dialog = pick('result').firstElementChild;
+  pick('finish').addEventListener('click', () => {
+    if (!ready) return;
+    keyboard = null;
+    particles = [];
+    airUntil = 0;
+    if (frame) cancelAnimationFrame(frame);
+    paint(performance.now());
+    if (snapshotUrl) URL.revokeObjectURL(snapshotUrl);
+    const generation = ++shareGeneration;
+    pick('download').hidden = true;
+    pick('share').disabled = location.protocol === 'file:' && !api;
+    pick('share-link').hidden = true;
+    pick('share-status').textContent = pick('share').disabled ? 'Для создания ссылки открой игру через сервер.' : '';
+    pick('result').hidden = false;
+    dialog.focus();
+    scene.toBlob(blob => {
+      if (!blob || generation !== shareGeneration) return;
+      snapshotUrl = URL.createObjectURL(blob);
+      pick('snapshot').src = snapshotUrl;
+      pick('download').href = snapshotUrl;
+      pick('download').hidden = false;
+    }, 'image/png');
+  });
+
+  function hideResult() {
+    ++shareGeneration;
+    pick('snapshot').removeAttribute('src');
+    pick('result').hidden = true;
+    pick('finish').focus();
+  }
+  pick('close').addEventListener('click', hideResult);
+  pick('result').addEventListener('click', event => {
+    if (event.target === pick('result')) hideResult();
+  });
+  dialog.addEventListener('keydown', event => {
+    if (event.key === 'Escape') hideResult();
+    if (event.key !== 'Tab') return;
+    const tabStops = [...dialog.querySelectorAll('button:not(:disabled),a[href],input')].filter(el => !el.hidden);
+    const first = tabStops[0];
+    const last = tabStops.at(-1);
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
+      event.preventDefault(); last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault(); first.focus();
+    }
+  });
+
+  pick('share').addEventListener('click', async () => {
+    const generation = shareGeneration;
+    pick('share').disabled = true;
+    pick('share-status').textContent = 'Сохраняю образ…';
+    try {
+      const response = await fetch(api + '/api/looks', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({locks})
+      });
+      if (!response.ok) throw new Error('Сервер отклонил запрос');
+      const {id} = await response.json();
+      const link = new URL(location.href);
+      link.searchParams.set('look', id);
+      if (generation !== shareGeneration) return;
+      pick('share-link').value = link.href;
+      pick('share-link').hidden = false;
+      pick('share-status').textContent = 'Образ сохранён. Скопируй ссылку.';
+      try {
+        await navigator.clipboard.writeText(link.href);
+        if (generation === shareGeneration) pick('share-status').textContent = 'Ссылка скопирована.';
+      } catch {
+        if (generation === shareGeneration) pick('share-link').select();
+      }
+    } catch {
+      if (generation === shareGeneration) pick('share-status').textContent = 'Сервер недоступен. Фото можно скачать.';
+    } finally {
+      if (generation === shareGeneration) pick('share').disabled = false;
+    }
+  });
+
+  if ('ResizeObserver' in window) new ResizeObserver(resize).observe(scene);
+  else window.addEventListener('resize', resize);
+
+  async function start() {
+    try {
+      [backdrop, portrait] = await Promise.all([image('assets/salon.webp'), image('assets/client.webp')]);
+    } catch {
+      pick('load-error').hidden = false;
+      return;
+    }
+    const id = new URLSearchParams(location.search).get('look');
+    if (id && /^[a-f0-9]{24}$/.test(id)) {
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 6000);
+      try {
+        const response = await fetch(api + '/api/looks/' + id, {signal:request.signal});
+        if (!response.ok) throw new Error('Образ недоступен');
+        const saved = await response.json();
+        if (saved.locks?.length === locks.length) locks = saved.locks;
+      } catch {
+        pick('hint').textContent = 'Образ недоступен. Можно сделать новую стрижку.';
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    ready = true;
+    pick('finish').disabled = false;
+    refreshHistory();
+    resize();
+  }
+  start();
+})();
+

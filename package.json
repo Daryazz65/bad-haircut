@@ -1,0 +1,9 @@
+{
+  "name": "bad-haircut",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A vintage barbershop game",
+  "scripts": { "start": "node backend/server.mjs" },
+  "engines": { "node": ">=20" }
+}
+
