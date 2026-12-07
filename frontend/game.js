@@ -36,6 +36,7 @@
   let snapshotUrl = '';
   let shareGeneration = 0;
   const api = (window.BAD_HAIRCUT_API || '').replace(/\/$/, '');
+  const canSaveOnServer = Boolean(api) || /^https?:$/.test(location.protocol) && !location.hostname.endsWith('.github.io');
   const svg = (name) => '<svg aria-hidden="true"><use href="assets/icons.svg#' + name + '"></use></svg>';
 
   function selectTool(next) {
@@ -271,7 +272,7 @@
     if (snapshotUrl) URL.revokeObjectURL(snapshotUrl);
     const generation = ++shareGeneration;
     pick('download').hidden = true;
-    pick('share').disabled = location.protocol === 'file:' && !api;
+    pick('share').disabled = location.protocol === 'file:';
     pick('share-link').hidden = true;
     pick('share-status').textContent = pick('share').disabled ? 'Для создания ссылки открой игру через сервер.' : '';
     pick('result').hidden = false;
@@ -311,19 +312,28 @@
   pick('share').addEventListener('click', async () => {
     const generation = shareGeneration;
     pick('share').disabled = true;
-    pick('share-status').textContent = 'Сохраняю образ…';
+    pick('share-status').textContent = 'Создаю ссылку…';
     try {
-      const response = await fetch(api + '/api/looks', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({locks})
-      });
-      if (!response.ok) throw new Error('Сервер отклонил запрос');
-      const {id} = await response.json();
       const link = new URL(location.href);
-      link.searchParams.set('look', id);
+      link.searchParams.delete('look');
+      link.hash = '';
+      let id;
+      if (canSaveOnServer) {
+        try {
+          const response = await fetch(api + '/api/looks', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({locks})
+          });
+          if (response.ok) ({id} = await response.json());
+        } catch {
+          // A self-contained link still works when the server is unreachable.
+        }
+      }
+      if (id) link.searchParams.set('look', id);
+      else link.hash = 'look=' + encodeLook(locks);
       if (generation !== shareGeneration) return;
       pick('share-link').value = link.href;
       pick('share-link').hidden = false;
-      pick('share-status').textContent = 'Образ сохранён. Скопируй ссылку.';
+      pick('share-status').textContent = 'Скопируй ссылку на эту причёску.';
       try {
         await navigator.clipboard.writeText(link.href);
         if (generation === shareGeneration) pick('share-status').textContent = 'Ссылка скопирована.';
@@ -331,11 +341,37 @@
         if (generation === shareGeneration) pick('share-link').select();
       }
     } catch {
-      if (generation === shareGeneration) pick('share-status').textContent = 'Сервер недоступен. Фото можно скачать.';
+      if (generation === shareGeneration) pick('share-status').textContent = 'Не удалось создать ссылку. Фото можно скачать.';
     } finally {
       if (generation === shareGeneration) pick('share').disabled = false;
     }
   });
+
+  // Four signed 16-bit values and a color index per lock keep share URLs short.
+  const linkRanges = [[.035,1.63], [-1.6,1.6], [0,1.45], [0,1.35]];
+
+  function encodeLook(state) {
+    const bytes = new Uint8Array(state.length * 9);
+    const data = new DataView(bytes.buffer);
+    state.forEach((lock, index) => {
+      const offset = index * 9;
+      linkRanges.forEach((_, field) => data.setInt16(offset + field * 2, Math.round(lock[field] * 10000)));
+      bytes[offset + 8] = lock[4];
+    });
+    return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function decodeLook(encoded) {
+    if (!/^[\w-]{264}$/.test(encoded)) return null;
+    const bytes = Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
+    const data = new DataView(bytes.buffer);
+    const state = Array.from({length:bytes.length / 9}, (_, index) => {
+      const offset = index * 9;
+      return [...linkRanges.map((range, field) => fit(data.getInt16(offset + field * 2) / 10000, ...range)),
+        fit(bytes[offset + 8], 0, shades.length - 1)];
+    });
+    return state.length === locks.length ? state : null;
+  }
 
   if ('ResizeObserver' in window) new ResizeObserver(resize).observe(scene);
   else window.addEventListener('resize', resize);
@@ -347,8 +383,10 @@
       pick('load-error').hidden = false;
       return;
     }
+    const shared = decodeLook(new URLSearchParams(location.hash.slice(1)).get('look') || '');
+    if (shared) locks = shared;
     const id = new URLSearchParams(location.search).get('look');
-    if (id && /^[a-f0-9]{24}$/.test(id)) {
+    if (!shared && id && /^[a-f0-9]{24}$/.test(id)) {
       const request = new AbortController();
       const timeout = setTimeout(() => request.abort(), 6000);
       try {
