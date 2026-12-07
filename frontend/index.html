@@ -15,7 +15,7 @@
 <body>
   <main class="game">
     <header class="masthead">
-      <div class="brand"><svg class="brand-icon" aria-hidden="true"><use href="assets/icons.svg#cut"/></svg><h1>Bad <em>Haircut</em></h1></div>
+      <div class="brand"><svg class="brand-icon" aria-hidden="true"><use href="assets/icons.svg#cut"/></svg><h1>Bad Haircut</h1></div>
       <div class="actions">
         <button id="undo" type="button" disabled><svg aria-hidden="true"><use href="assets/icons.svg#undo"/></svg><span>Отменить</span></button>
         <button id="reset" type="button" disabled><svg aria-hidden="true"><use href="assets/icons.svg#reset"/></svg><span>Сначала</span></button>
@@ -24,7 +24,6 @@
     <section class="station" aria-label="Игровая сцена">
       <canvas id="scene" tabindex="0" aria-label="Волосы клиента" aria-describedby="hint keyboard-help"></canvas>
       <div class="stage-top">
-        <span class="mode"><span></span> Свободная стрижка</span>
         <button id="finish" type="button"><svg aria-hidden="true"><use href="assets/icons.svg#camera"/></svg> Готово</button>
       </div>
       <p class="hint" id="hint" aria-live="polite">Проведи по волосам, чтобы подстричь пряди</p>
@@ -32,9 +31,15 @@
       <p id="load-error" class="load-error" hidden>Иллюстрация не загрузилась. Обнови страницу.</p>
     </section>
     <section class="worktop" aria-label="Инструменты">
-      <div class="tool-header"><h2>Инструменты</h2><div id="palette" aria-label="Цвет волос" role="group" hidden></div></div>
+      <div id="palette" aria-label="Цвет волос" role="group" hidden></div>
       <div id="tools" class="tools" role="group" aria-label="Выбор инструмента"></div>
+      <div class="styles-launch"><button id="styles-open" type="button" disabled>Примерить причёску</button></div>
     </section>
+    <dialog id="styles-dialog" class="styles-dialog" aria-labelledby="styles-title">
+      <button id="styles-close" class="close" type="button" aria-label="Закрыть">×</button>
+      <h2 id="styles-title">Примерка причёсок</h2>
+      <div id="style-options" class="style-options"></div>
+    </dialog>
     <div id="result" class="modal" hidden>
       <section role="dialog" aria-modal="true" aria-labelledby="result-title" tabindex="-1">
         <button id="close" class="close" aria-label="Закрыть" type="button">×</button>
